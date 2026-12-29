@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:;"
+    />
+    <title>CHAT SuperCar RACE — Setup</title>
+    <link rel="stylesheet" href="./setup.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <header class="header">
+        <div>
+          <h1>CHAT <span class="accent">SuperCar</span> RACE</h1>
+          <p class="subtitle">Local Desktop Setup · Saved privately on your computer</p>
+        </div>
+        <div id="env-badge" class="env-badge">Checking FFmpeg...</div>
+      </header>
+
+      <form id="setup-form" class="form" novalidate>
+        <section class="card">
+          <h2>1. Operating Mode &amp; Windows</h2>
+          <div class="grid-2">
+            <label class="field">
+              <span>Operating Mode</span>
+              <select id="raceMode">
+                <option value="live">Live YouTube Mode</option>
+                <option value="mock">Mock Test Mode (No YouTube needed)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Game Capture Window Size (OBS)</span>
+              <select id="gamePreset">
+                <option value="540x960">540 × 960 (9:16 Compact)</option>
+                <option value="1080x1920">1080 × 1920 (9:16 Full HD)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Local Server Port</span>
+              <input id="port" type="number" min="1024" max="65535" value="3000" />
+            </label>
+            <label class="field">
+              <span>Local Admin Passcode (Optional)</span>
+              <div class="secret-row">
+                <input id="adminPasscode" type="password" placeholder="Optional lock for Admin tab" autocomplete="off" />
+                <button type="button" class="toggle-btn" data-toggle="adminPasscode">Show</button>
+              </div>
+            </label>
+          </div>
+          <div class="checkbox-row">
+            <label class="check">
+              <input id="autoConnectYouTube" type="checkbox" checked />
+              <span>Auto-connect YouTube Live Chat when launching Live Mode</span>
+            </label>
+            <label class="check">
+              <input id="framelessGameWindow" type="checkbox" />
+              <span>Frameless Game Window (cleanest OBS Window Capture)</span>
+            </label>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>2. YouTube Live Chat Target</h2>
+          <p class="hint">
+            Provide your YouTube <strong>@handle</strong>, <strong>Channel ID</strong> (<code>UC...</code>),
+            <strong>Livestream Video ID/URL</strong>, or direct <strong>Live Chat ID</strong>.
+          </p>
+          <div class="grid-2">
+            <label class="field">
+              <span>YouTube @Handle or Channel ID</span>
+              <input id="youtubeChannelId" type="text" placeholder="@YourHandle or UC..." autocomplete="off" />
+            </label>
+            <label class="field">
+              <span>Broadcast / Video ID or URL (Optional)</span>
+              <input id="youtubeBroadcastId" type="text" placeholder="https://youtube.com/live/..." autocomplete="off" />
+            </label>
+            <label class="field span-2">
+              <span>Direct Live Chat ID (Optional override)</span>
+              <input id="youtubeLiveChatId" type="text" placeholder="Cg0KC..." autocomplete="off" />
+            </label>
+          </div>
+        </section>
+
+        <section class="card">
+          <h2>3. YouTube API Access (API Key and/or OAuth 2.0)</h2>
+          <p class="hint">
+            You can fill in a <strong>YouTube Data API Key</strong> for instant public chat polling,
+            <strong>Google OAuth 2.0</strong> for full live-stream chat reading, or both.
+          </p>
+          <div class="grid-2">
+            <label class="field span-2">
+              <span>YouTube Data API v3 Key</span>
+              <div class="secret-row">
+                <input id="youtubeApiKey" type="password" placeholder="AIzaSy..." autocomplete="off" />
+                <button type="button" class="toggle-btn" data-toggle="youtubeApiKey">Show</button>
+              </div>
+            </label>
+            <label class="field">
+              <span>OAuth Client ID</span>
+              <input id="youtubeClientId" type="text" placeholder="xxxx.apps.googleusercontent.com" autocomplete="off" />
+            </label>
+            <label class="field">
+              <span>OAuth Client Secret</span>
+              <div class="secret-row">
+                <input id="youtubeClientSecret" type="password" placeholder="GOCSPX-..." autocomplete="off" />
+                <button type="button" class="toggle-btn" data-toggle="youtubeClientSecret">Show</button>
+              </div>
+            </label>
+            <label class="field span-2">
+              <span>OAuth Refresh Token (Optional headless login)</span>
+              <div class="secret-row">
+                <input id="youtubeRefreshToken" type="password" placeholder="Leave blank to authorize inside Studio Admin tab" autocomplete="off" />
+                <button type="button" class="toggle-btn" data-toggle="youtubeRefreshToken">Show</button>
+              </div>
+            </label>
+          </div>
+          <p class="hint small">
+            OAuth Redirect URI: <code id="callback-url">http://127.0.0.1:3000/auth/callback</code>
+          </p>
+        </section>
+
+        <section class="card">
+          <h2>4. FFmpeg RTMPS Stream Encoder (Included)</h2>
+          <p class="hint">
+            Use OBS Window Capture on the Game Window, <em>or</em> stream straight from FFmpeg inside the Studio Admin tab.
+          </p>
+          <div class="grid-2">
+            <label class="field span-2">
+              <span>YouTube Stream Key (Optional if streaming via OBS)</span>
+              <div class="secret-row">
+                <input id="youtubeStreamKey" type="password" placeholder="xxxx-xxxx-xxxx-xxxx-xxxx" autocomplete="off" />
+                <button type="button" class="toggle-btn" data-toggle="youtubeStreamKey">Show</button>
+              </div>
+            </label>
+            <label class="field">
+              <span>RTMPS Server URL</span>
+              <input id="youtubeRtmpUrl" type="text" value="rtmps://a.rtmps.youtube.com/live2" autocomplete="off" />
+            </label>
+            <label class="field">
+              <span>Video Bitrate</span>
+              <input id="ffmpegVideoBitrate" type="text" value="4500k" autocomplete="off" />
+            </label>
+            <label class="field">
+              <span>FFmpeg Video Source</span>
+              <select id="ffmpegVideoSource">
+                <option value="x11grab">x11grab (Linux X11 Display Capture)</option>
+                <option value="testsrc">testsrc (Built-in Test Signal)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>X11 Display</span>
+              <input id="ffmpegDisplay" type="text" value=":0" autocomplete="off" />
+            </label>
+          </div>
+        </section>
+
+        <div id="status-bar" class="status-bar" hidden></div>
+
+        <footer class="footer">
+          <div class="footer-note" id="config-path">Config saved privately with mode 0600</div>
+          <div class="footer-actions">
+            <button id="export-btn" type="button" class="secondary-btn">Export</button>
+            <button id="import-btn" type="button" class="secondary-btn">Import</button>
+            <button id="launch-btn" type="submit" class="launch-btn">
+              Save &amp; Launch Game + Studio
+            </button>
+          </div>
+        </footer>
+      </form>
+    </div>
+
+    <script src="./setup.js"></script>
+  </body>
+</html>

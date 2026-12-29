@@ -1,0 +1,37 @@
+appId: com.chatsupercar.race
+productName: CHAT SuperCar RACE
+copyright: Copyright © 2026 CHAT SuperCar RACE
+
+extraMetadata:
+  main: electron/main.cjs
+
+asar: false
+
+directories:
+  output: release
+
+files:
+  - electron/**/*
+  - dist/**/*
+  - dist-server/**/*
+  - package.json
+  - "!node_modules/.cache"
+  - "!src/**"
+  - "!server/**"
+  - "!shared/**"
+  - "!scripts/**"
+  - "!data/**"
+  - "!logs/**"
+  - "!.env*"
+
+linux:
+  target:
+    - AppImage
+    - deb
+  category: Game
+  maintainer: CHAT SuperCar RACE
+  synopsis: Interactive YouTube Live Chat 9:16 Supercar Racing Game for OBS & FFmpeg
+  description: >
+    Automated 24/7 vertical 9:16 interactive racing game for YouTube Shorts livestreams.
+    Includes a first-run local setup screen, OBS Game Capture window, Studio Control window,
+    YouTube Data API v3 (OAuth + API Key), and FFmpeg RTMPS streaming support.

@@ -1,0 +1,6 @@
+{
+  "name": "CHAT SuperCar RACE",
+  "description": "A 9:16 server-authoritative multiplayer livestream chat racing game powered by Phaser 3 and Node.js.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
