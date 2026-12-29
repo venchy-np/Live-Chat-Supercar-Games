@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { extractChannelHandle, extractVideoId, normalizeChannelId, sanitizeSecretText } from './youtubeChat';
+import {
+  buildLiveBroadcastsParams,
+  extractChannelHandle,
+  extractVideoId,
+  normalizeChannelId,
+  sanitizeSecretText,
+} from './youtubeChat';
 
 test('extractVideoId handles bare IDs and YouTube watch/live/youtu.be URLs', () => {
   assert.equal(extractVideoId('dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
@@ -25,6 +31,15 @@ test('extractChannelHandle parses @handles and youtube.com/@handle URLs', () => 
   assert.equal(extractChannelHandle('https://youtube.com/@mychannel/live'), 'mychannel');
   assert.equal(extractChannelHandle('UC_x5XG1OV2P6uZZ5FSM9Ttw'), null);
   assert.equal(extractChannelHandle('no-at-sign'), null);
+});
+
+test('buildLiveBroadcastsParams omits mine when broadcastStatus is set', () => {
+  for (const status of ['active', 'upcoming', 'all'] as const) {
+    const params = buildLiveBroadcastsParams(status);
+    assert.equal(params.get('broadcastStatus'), status);
+    assert.equal(params.get('part'), 'snippet,status');
+    assert.equal(params.has('mine'), false);
+  }
 });
 
 test('sanitizeSecretText strips query keys and raw secret values', () => {

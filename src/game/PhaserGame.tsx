@@ -24,8 +24,12 @@ export function PhaserGame({ snapshot, latestEvent }: PhaserGameProps) {
     const scene = new RaceScene();
     sceneRef.current = scene;
 
+    const forceCanvas =
+      typeof window !== 'undefined' &&
+      new URLSearchParams(window.location.search).get('renderer') === 'canvas';
+
     const config: Phaser.Types.Core.GameConfig = {
-      type: Phaser.AUTO,
+      type: forceCanvas ? Phaser.CANVAS : Phaser.AUTO,
       parent: container,
       width: WORLD_WIDTH,
       height: WORLD_HEIGHT,
@@ -54,6 +58,11 @@ export function PhaserGame({ snapshot, latestEvent }: PhaserGameProps) {
     const game = new Phaser.Game(config);
     gameRef.current = game;
 
+    const handleContextLost = (event: Event) => {
+      event.preventDefault();
+    };
+    game.canvas?.addEventListener('webglcontextlost', handleContextLost);
+
     // Push initial buffered snapshot once scene is ready
     const readyCheck = window.setInterval(() => {
       if (scene.scene && scene.scene.isActive('RaceScene')) {
@@ -66,6 +75,7 @@ export function PhaserGame({ snapshot, latestEvent }: PhaserGameProps) {
 
     return () => {
       window.clearInterval(readyCheck);
+      game.canvas?.removeEventListener('webglcontextlost', handleContextLost);
       sceneRef.current = null;
       game.destroy(true);
       gameRef.current = null;

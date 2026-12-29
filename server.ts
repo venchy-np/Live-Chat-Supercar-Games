@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express, { NextFunction, Request, Response } from 'express';
 import http from 'node:http';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
 import { Server as SocketIOServer, Socket } from 'socket.io';
@@ -32,6 +33,7 @@ import {
 
 const PORT = Number(process.env.PORT || 3000);
 const BIND_HOST = (process.env.BIND_HOST || '0.0.0.0').trim() || '0.0.0.0';
+const INTERNAL_FRAME_TOKEN = (process.env.INTERNAL_FRAME_TOKEN || '').trim();
 const isProduction = process.env.NODE_ENV === 'production';
 
 type TypedSocket = Socket<ClientToServerEvents, ServerToClientEvents>;
@@ -594,6 +596,37 @@ async function bootstrap(): Promise<void> {
     emitSystemStatus();
     res.json({ ok: true, status: ffmpegStreamer.getStatus() });
   });
+
+  // --- Loopback-only frame ingest for Electron offscreen direct game capture ---
+  app.post(
+    '/api/internal/frame',
+    express.raw({ type: 'image/jpeg', limit: '5mb' }),
+    (req, res) => {
+      if (!INTERNAL_FRAME_TOKEN) {
+        res.status(404).end();
+        return;
+      }
+      const remoteIp = req.socket.remoteAddress || '';
+      const isLoopback = remoteIp === '127.0.0.1' || remoteIp === '::1' || remoteIp === '::ffff:127.0.0.1';
+      if (!isLoopback) {
+        res.status(403).end();
+        return;
+      }
+      const provided = typeof req.headers['x-internal-token'] === 'string' ? req.headers['x-internal-token'] : '';
+      const a = Buffer.from(provided);
+      const b = Buffer.from(INTERNAL_FRAME_TOKEN);
+      if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) {
+        res.status(401).end();
+        return;
+      }
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        res.status(400).end();
+        return;
+      }
+      const accepted = ffmpegStreamer.writeFrame(req.body);
+      res.status(accepted ? 204 : 409).end();
+    }
+  );
 
   // Vite dev middleware or static production build
   if (!isProduction) {

@@ -10,3 +10,4 @@ data/
 logs/
 release/
 dist-server/
+.playwright-cli/

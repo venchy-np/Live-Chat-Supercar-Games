@@ -222,6 +222,7 @@ export interface EncoderStatus {
   framesEncoded: number;
   uptimeSeconds: number;
   restartCount: number;
+  awaitingFrames?: boolean;
   lastError: string | null;
 }
 

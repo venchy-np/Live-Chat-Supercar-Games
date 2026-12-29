@@ -1,5 +1,6 @@
 const { app, BrowserWindow, Menu, ipcMain, shell, dialog, screen } = require('electron');
 const { spawn, execFileSync } = require('node:child_process');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
@@ -14,8 +15,19 @@ let serverProcess = null;
 let setupWindow = null;
 let gameWindow = null;
 let studioWindow = null;
+let captureWindow = null;
+let encoderPollTimer = null;
+let frameSendTimer = null;
+let frameInFlight = false;
+let latestCapturedJpeg = null;
+let activeInternalToken = '';
 let activePort = 3000;
 let isShuttingDown = false;
+const frameHttpAgent = new http.Agent({ keepAlive: true, maxSockets: 2 });
+
+function isWaylandSession() {
+  return process.env.XDG_SESSION_TYPE === 'wayland' || Boolean(process.env.WAYLAND_DISPLAY);
+}
 
 const DEFAULT_CONFIG = {
   raceMode: 'live',
@@ -33,7 +45,7 @@ const DEFAULT_CONFIG = {
   youtubeRefreshToken: '',
   youtubeStreamKey: '',
   youtubeRtmpUrl: 'rtmps://a.rtmps.youtube.com/live2',
-  ffmpegVideoSource: 'x11grab',
+  ffmpegVideoSource: 'gamewindow',
   ffmpegDisplay: process.env.DISPLAY || ':0',
   ffmpegVideoBitrate: '4500k',
 };
@@ -59,6 +71,9 @@ function loadConfig() {
         merged[key] = raw[key];
       }
     }
+    if (isWaylandSession() && merged.ffmpegVideoSource === 'x11grab') {
+      merged.ffmpegVideoSource = 'gamewindow';
+    }
     return merged;
   } catch {
     return { ...DEFAULT_CONFIG };
@@ -71,7 +86,9 @@ function sanitizeConfig(input) {
   const safePort = Number.isInteger(portNum) && portNum >= 1024 && portNum <= 65535 ? portNum : 3000;
   const preset = input.gamePreset === '1080x1920' ? '1080x1920' : '540x960';
   const mode = input.raceMode === 'mock' ? 'mock' : 'live';
-  const videoSource = input.ffmpegVideoSource === 'testsrc' ? 'testsrc' : 'x11grab';
+  const rawSource = typeof input.ffmpegVideoSource === 'string' ? input.ffmpegVideoSource.trim() : '';
+  const videoSource =
+    rawSource === 'testsrc' ? 'testsrc' : rawSource === 'x11grab' ? 'x11grab' : 'gamewindow';
   const rtmpUrl = cleanStr(input.youtubeRtmpUrl, 256) || 'rtmps://a.rtmps.youtube.com/live2';
 
   return {
@@ -116,7 +133,144 @@ function detectFfmpeg() {
   }
 }
 
+function stopOffscreenCapture() {
+  if (frameSendTimer) {
+    clearInterval(frameSendTimer);
+    frameSendTimer = null;
+  }
+  frameInFlight = false;
+  latestCapturedJpeg = null;
+  if (captureWindow && !captureWindow.isDestroyed()) {
+    try {
+      captureWindow.destroy();
+    } catch {
+      // ignore
+    }
+  }
+  captureWindow = null;
+}
+
+function stopEncoderMonitor() {
+  if (encoderPollTimer) {
+    clearInterval(encoderPollTimer);
+    encoderPollTimer = null;
+  }
+  stopOffscreenCapture();
+}
+
+function sendJpegFrame(port, token, jpegBuffer) {
+  if (!jpegBuffer || frameInFlight) return;
+  frameInFlight = true;
+  const req = http.request(
+    {
+      host: '127.0.0.1',
+      port,
+      path: '/api/internal/frame',
+      method: 'POST',
+      agent: frameHttpAgent,
+      timeout: 1500,
+      headers: {
+        'Content-Type': 'image/jpeg',
+        'Content-Length': jpegBuffer.length,
+        'X-Internal-Token': token,
+      },
+    },
+    (res) => {
+      res.resume();
+      frameInFlight = false;
+    }
+  );
+  req.on('error', () => {
+    frameInFlight = false;
+  });
+  req.on('timeout', () => {
+    req.destroy();
+    frameInFlight = false;
+  });
+  req.write(jpegBuffer);
+  req.end();
+}
+
+function ensureOffscreenCaptureRunning(port, token) {
+  if (captureWindow && !captureWindow.isDestroyed()) return;
+
+  captureWindow = new BrowserWindow({
+    width: 540,
+    height: 960,
+    useContentSize: true,
+    show: false,
+    frame: false,
+    backgroundColor: '#0E1116',
+    webPreferences: {
+      offscreen: true,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      backgroundThrottling: false,
+    },
+  });
+  captureWindow.webContents.setFrameRate(30);
+  captureWindow.webContents.on('paint', (_event, _dirty, image) => {
+    if (!image || image.isEmpty()) return;
+    try {
+      const jpeg = image.toJPEG(85);
+      if (jpeg && jpeg.length > 0) {
+        latestCapturedJpeg = jpeg;
+      }
+    } catch {
+      // ignore transient paint error
+    }
+  });
+  captureWindow.on('closed', () => {
+    captureWindow = null;
+  });
+  captureWindow.loadURL(`http://127.0.0.1:${port}/?kiosk=1&renderer=canvas`);
+
+  if (!frameSendTimer) {
+    frameSendTimer = setInterval(() => {
+      if (latestCapturedJpeg && captureWindow && !captureWindow.isDestroyed()) {
+        sendJpegFrame(port, token, latestCapturedJpeg);
+      }
+    }, 33);
+  }
+}
+
+function startEncoderMonitor(port, token) {
+  stopEncoderMonitor();
+  encoderPollTimer = setInterval(() => {
+    if (!serverProcess || serverProcess.exitCode !== null || isShuttingDown) {
+      stopEncoderMonitor();
+      return;
+    }
+    const req = http.get(
+      { host: '127.0.0.1', port, path: '/api/status', timeout: 1500 },
+      (res) => {
+        let body = '';
+        res.on('data', (chunk) => {
+          body += chunk;
+        });
+        res.on('end', () => {
+          try {
+            const parsed = JSON.parse(body);
+            const enc = parsed && parsed.encoder;
+            if (enc && enc.videoSource === 'gamewindow' && enc.awaitingFrames) {
+              ensureOffscreenCaptureRunning(port, token);
+            } else {
+              stopOffscreenCapture();
+            }
+          } catch {
+            // ignore parse glitch
+          }
+        });
+      }
+    );
+    req.on('error', () => {});
+    req.on('timeout', () => req.destroy());
+  }, 800);
+}
+
 function stopBackend() {
+  stopEncoderMonitor();
   return new Promise((resolve) => {
     const proc = serverProcess;
     serverProcess = null;
@@ -185,6 +339,13 @@ async function startBackend(config) {
   await stopBackend();
   activePort = config.port;
 
+  const effectiveVideoSource =
+    config.ffmpegVideoSource === 'x11grab' && isWaylandSession() ? 'gamewindow' : config.ffmpegVideoSource;
+  if (effectiveVideoSource !== config.ffmpegVideoSource) {
+    console.log('[Electron] Wayland detected — switching FFmpeg capture from x11grab to gamewindow to prevent black screen.');
+  }
+  activeInternalToken = crypto.randomBytes(24).toString('hex');
+
   const env = {
     ...process.env,
     NODE_ENV: 'production',
@@ -192,6 +353,7 @@ async function startBackend(config) {
     BIND_HOST: '127.0.0.1',
     APP_URL: `http://127.0.0.1:${config.port}`,
     DATA_DIR: app.getPath('userData'),
+    INTERNAL_FRAME_TOKEN: activeInternalToken,
     RACE_MODE: config.raceMode,
     AUTO_CONNECT_YOUTUBE: config.autoConnectYouTube && config.raceMode === 'live' ? '1' : '0',
     ADMIN_PASSCODE: config.adminPasscode,
@@ -204,7 +366,7 @@ async function startBackend(config) {
     YOUTUBE_REFRESH_TOKEN: config.youtubeRefreshToken,
     YOUTUBE_STREAM_KEY: config.youtubeStreamKey,
     YOUTUBE_RTMP_URL: config.youtubeRtmpUrl,
-    FFMPEG_VIDEO_SOURCE: config.ffmpegVideoSource,
+    FFMPEG_VIDEO_SOURCE: effectiveVideoSource,
     FFMPEG_DISPLAY: config.ffmpegDisplay,
     FFMPEG_DISPLAY_SIZE: (() => {
       try {
@@ -242,6 +404,9 @@ async function startBackend(config) {
   });
 
   await waitForHealth(config.port, 18000);
+  if (effectiveVideoSource === 'gamewindow') {
+    startEncoderMonitor(config.port, activeInternalToken);
+  }
 }
 
 function lockWindowNavigation(win, port) {
@@ -374,6 +539,7 @@ function createWorkspaceWindows(config) {
       nodeIntegration: false,
       sandbox: true,
       backgroundThrottling: false,
+      paintWhenInitiallyHidden: true,
     },
   });
   gameWindow.setAspectRatio(9 / 16);

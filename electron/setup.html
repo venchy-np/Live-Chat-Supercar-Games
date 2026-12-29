@@ -146,12 +146,13 @@
             <label class="field">
               <span>FFmpeg Video Source</span>
               <select id="ffmpegVideoSource">
-                <option value="x11grab">x11grab (Linux X11 Display Capture)</option>
+                <option value="gamewindow">Direct Game Window Capture (Recommended — Wayland &amp; X11)</option>
+                <option value="x11grab">x11grab (Full Linux X11 Desktop — Xorg only)</option>
                 <option value="testsrc">testsrc (Built-in Test Signal)</option>
               </select>
             </label>
             <label class="field">
-              <span>X11 Display</span>
+              <span>X11 Display (x11grab only)</span>
               <input id="ffmpegDisplay" type="text" value=":0" autocomplete="off" />
             </label>
           </div>

@@ -104,6 +104,18 @@ export function extractChannelHandle(input: string): string | null {
 }
 
 /**
+ * Builds YouTube liveBroadcasts.list query parameters without mixing mutually exclusive
+ * filter parameters (broadcastStatus cannot be combined with mine=true).
+ */
+export function buildLiveBroadcastsParams(broadcastStatus: 'active' | 'upcoming' | 'all'): URLSearchParams {
+  return new URLSearchParams({
+    part: 'snippet,status',
+    broadcastStatus,
+    maxResults: '5',
+  });
+}
+
+/**
  * Redacts API keys or bearer secrets from error strings and logs.
  */
 export function sanitizeSecretText(text: string, secrets: string[]): string {
@@ -473,6 +485,7 @@ export class YouTubeChatService {
   }
 
   private async discoverLiveChatId(authMode: 'oauth' | 'api_key', accessToken: string | null): Promise<string | null> {
+    this.lastError = null;
     const manualChatId = this.getConfiguredLiveChatId();
     if (manualChatId) {
       this.broadcastTitle = 'Configured Live Chat';
@@ -485,32 +498,44 @@ export class YouTubeChatService {
       return this.fetchVideoLiveChatId(manualVideoId, authMode, accessToken);
     }
 
-    // OAuth can discover the broadcaster's own active stream cleanly without search quota
+    // OAuth can discover the broadcaster's own broadcasts cleanly without search quota.
+    // Note: liveBroadcasts.list rejects broadcastStatus + mine together; broadcastStatus alone
+    // filters the authenticated user's broadcasts. Check active first, then upcoming/testing.
     if (authMode === 'oauth' && accessToken) {
-      const params = new URLSearchParams({
-        part: 'snippet,status',
-        broadcastStatus: 'active',
-        mine: 'true',
-        maxResults: '5',
-      });
-      const res = await fetch(`${API_BASE}/liveBroadcasts?${params.toString()}`, {
-        headers: { Authorization: `Bearer ${accessToken}` },
-      });
-      if (!res.ok) {
-        await this.handleHttpError(res);
-        return null;
-      }
-      const data = (await res.json()) as {
-        items?: Array<{
-          id: string;
-          snippet?: { title?: string; liveChatId?: string };
-        }>;
-      };
-      const active = data.items?.find((i) => Boolean(i.snippet?.liveChatId));
-      if (active?.snippet?.liveChatId) {
-        this.broadcastId = active.id;
-        this.broadcastTitle = active.snippet.title ?? 'Active YouTube Livestream';
-        return active.snippet.liveChatId;
+      for (const bStatus of ['active', 'upcoming'] as const) {
+        const params = buildLiveBroadcastsParams(bStatus);
+        const res = await fetch(`${API_BASE}/liveBroadcasts?${params.toString()}`, {
+          headers: { Authorization: `Bearer ${accessToken}` },
+        });
+        if (!res.ok) {
+          await this.handleHttpError(res);
+          return null;
+        }
+        const data = (await res.json()) as {
+          items?: Array<{
+            id: string;
+            snippet?: { title?: string; liveChatId?: string };
+            status?: { lifeCycleStatus?: string };
+          }>;
+        };
+        const candidates = (data.items ?? []).filter((i) => {
+          const life = i.status?.lifeCycleStatus;
+          return Boolean(i.snippet?.liveChatId) && life !== 'complete' && life !== 'revoked';
+        });
+        const chosen =
+          candidates.find((i) => i.status?.lifeCycleStatus === 'live' || i.status?.lifeCycleStatus === 'liveStarting') ??
+          candidates[0];
+        if (chosen?.snippet?.liveChatId) {
+          this.broadcastId = chosen.id;
+          this.broadcastTitle = chosen.snippet.title ?? 'Active YouTube Livestream';
+          this.lastError = null;
+          logger.info('YouTube', 'Found broadcast via liveBroadcasts.list', {
+            broadcastStatus: bStatus,
+            broadcastId: chosen.id,
+            lifeCycleStatus: chosen.status?.lifeCycleStatus ?? 'unknown',
+          });
+          return chosen.snippet.liveChatId;
+        }
       }
     }
 
@@ -739,6 +764,12 @@ export class YouTubeChatService {
         }
         if (currentState === 'auth_required') {
           this.running = false;
+          return;
+        }
+        if (currentState === 'error') {
+          this.retryAttempt += 1;
+          const backoff = Math.min(60000, 10000 * 2 ** Math.min(this.retryAttempt, 2));
+          this.scheduleNext(backoff);
           return;
         }
         this.state = 'no_active_broadcast';

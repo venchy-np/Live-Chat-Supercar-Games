@@ -389,6 +389,16 @@ export function AdminPanel({
             <span>{encoder.ffmpegAvailable ? 'Available' : 'Missing'}</span>
           </div>
           <div className="flex justify-between">
+            <span className="text-slate-400">Capture source</span>
+            <span>
+              {encoder.videoSource === 'gamewindow'
+                ? 'Direct Game Window'
+                : encoder.videoSource === 'testsrc'
+                  ? 'Test Signal'
+                  : encoder.videoSource}
+            </span>
+          </div>
+          <div className="flex justify-between">
             <span className="text-slate-400">Stream key (env)</span>
             <span>{encoder.streamKeyConfigured ? 'Configured' : 'Not set'}</span>
           </div>

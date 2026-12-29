@@ -83,7 +83,8 @@ export class FFmpegStreamer {
   }
 
   private getVideoSource(): string {
-    const mode = (process.env.FFMPEG_VIDEO_SOURCE ?? 'x11grab').trim();
+    const mode = (process.env.FFMPEG_VIDEO_SOURCE ?? 'gamewindow').trim();
+    if (mode === 'gamewindow') return 'gamewindow';
     if (mode === 'testsrc') return 'testsrc';
     const display = (process.env.FFMPEG_DISPLAY ?? process.env.DISPLAY ?? ':0').trim();
     return `x11grab:${display}`;
@@ -137,8 +138,40 @@ export class FFmpegStreamer {
           ? Math.max(0, Math.round((Date.now() - this.startedAt) / 1000))
           : 0,
       restartCount: this.restartCount,
+      awaitingFrames: this.isAwaitingFrames(),
       lastError: this.lastError,
     };
+  }
+
+  isAwaitingFrames(): boolean {
+    return (
+      this.getVideoSource() === 'gamewindow' &&
+      this.intendedRunning &&
+      (this.state === 'starting' || this.state === 'streaming' || this.state === 'reconnecting')
+    );
+  }
+
+  writeFrame(jpegBuffer: Buffer): boolean {
+    if (!this.isAwaitingFrames() || !this.child || !this.child.stdin) {
+      return false;
+    }
+    if (jpegBuffer.length < 4 || jpegBuffer[0] !== 0xff || jpegBuffer[1] !== 0xd8) {
+      return false;
+    }
+    const stdin = this.child.stdin;
+    if (stdin.destroyed || !stdin.writable) {
+      return false;
+    }
+    // Avoid unbounded RAM growth if encoding lags behind capture
+    if (stdin.writableLength > 4 * 1024 * 1024) {
+      return true;
+    }
+    try {
+      stdin.write(jpegBuffer);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private emitStatus(): void {
@@ -156,6 +189,14 @@ export class FFmpegStreamer {
     const streamKey = this.getStreamKey();
     if (!streamKey) {
       this.lastError = 'Set YOUTUBE_STREAM_KEY in Setup / environment variables before streaming.';
+      this.state = 'error';
+      this.emitStatus();
+      return { ok: false, error: this.lastError };
+    }
+
+    if (this.getVideoSource() === 'gamewindow' && !(process.env.INTERNAL_FRAME_TOKEN ?? '').trim()) {
+      this.lastError =
+        'Direct Game Window capture requires the desktop app. Run from the Linux AppImage or set FFMPEG_VIDEO_SOURCE=x11grab / testsrc.';
       this.state = 'error';
       this.emitStatus();
       return { ok: false, error: this.lastError };
@@ -181,11 +222,33 @@ export class FFmpegStreamer {
     const videoSource = this.getVideoSource();
 
     const isTestSrc = videoSource === 'testsrc';
+    const isGameWindow = videoSource === 'gamewindow';
     let inputArgs: string[];
     let videoFilterArgs: string[] = [];
 
     if (isTestSrc) {
       inputArgs = ['-re', '-f', 'lavfi', '-i', 'testsrc2=size=1080x1920:rate=30'];
+    } else if (isGameWindow) {
+      // Direct Game Window Capture: Electron pipes rendered 9:16 MJPEG frames straight
+      // into stdin. Works identically on Wayland and X11 with zero black screens.
+      inputArgs = [
+        '-thread_queue_size',
+        '64',
+        '-f',
+        'image2pipe',
+        '-use_wallclock_as_timestamps',
+        '1',
+        '-vcodec',
+        'mjpeg',
+        '-i',
+        'pipe:0',
+      ];
+      videoFilterArgs = [
+        '-vf',
+        'scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black',
+        '-vsync',
+        'cfr',
+      ];
     } else {
       const display = videoSource.replace(/^x11grab:/, '') || ':0';
       const detectedSize = detectX11ScreenSize(display);
@@ -255,7 +318,7 @@ export class FFmpegStreamer {
 
     this.state = 'starting';
     this.startedAt = Date.now();
-    this.lastError = null;
+    this.lastError = isGameWindow ? 'Preparing Direct Game Window capture...' : null;
     this.emitStatus();
 
     const stderrLines: string[] = [];
@@ -263,8 +326,13 @@ export class FFmpegStreamer {
     logger.info('FFmpeg', 'Spawning 1080x1920@30fps RTMPS encoder', { source: videoSource, bitrate });
 
     try {
-      const child = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'] });
+      const child = spawn('ffmpeg', args, {
+        stdio: [isGameWindow ? 'pipe' : 'ignore', 'ignore', 'pipe'],
+      });
       this.child = child;
+      child.stdin?.on('error', () => {
+        // Ignore EPIPE when FFmpeg exits cleanly or restarts
+      });
 
       child.stderr?.on('data', (chunk: Buffer) => {
         const text = chunk.toString('utf-8');
@@ -288,7 +356,18 @@ export class FFmpegStreamer {
           }
         }
         if (fpsMatch) this.fps = Math.round(Number(fpsMatch[1]) * 10) / 10;
-        if (brMatch) this.bitrateKbps = Math.round(Number(brMatch[1]));
+        if (brMatch) {
+          this.bitrateKbps = Math.round(Number(brMatch[1]));
+          if (
+            !isTestSrc &&
+            !isGameWindow &&
+            this.framesEncoded >= 180 &&
+            this.bitrateKbps > 0 &&
+            this.bitrateKbps < 200
+          ) {
+            this.lastError = `Very low bitrate (${this.bitrateKbps} kbps) — x11grab may be capturing a black screen (common on Wayland). Switch FFmpeg Video Source to Direct Game Window Capture in Setup.`;
+          }
+        }
       });
 
       child.on('error', (err) => {
@@ -311,8 +390,8 @@ export class FFmpegStreamer {
         }
         const detail = extractLastMeaningfulError(stderrLines, streamKey);
         const waylandHint =
-          !isTestSrc && process.env.XDG_SESSION_TYPE === 'wayland' && !detail?.includes('Wayland')
-            ? ' (Wayland session detected — switch to "Zorin on Xorg" or use OBS Window Capture / testsrc)'
+          !isTestSrc && !isGameWindow && process.env.XDG_SESSION_TYPE === 'wayland' && !detail?.includes('Wayland')
+            ? ' (Wayland session detected — switch FFmpeg Video Source to Direct Game Window Capture)'
             : '';
         this.state = 'reconnecting';
         this.lastError = detail
@@ -360,6 +439,11 @@ export class FFmpegStreamer {
     if (this.child) {
       const proc = this.child;
       this.child = null;
+      try {
+        proc.stdin?.end();
+      } catch {
+        // ignore
+      }
       try {
         proc.kill('SIGTERM');
         setTimeout(() => {
