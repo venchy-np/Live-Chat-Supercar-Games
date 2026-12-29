@@ -6,6 +6,7 @@ extraMetadata:
   main: electron/main.cjs
 
 asar: false
+publish: null
 
 directories:
   output: release
@@ -29,6 +30,7 @@ linux:
     - AppImage
     - deb
   category: Game
+  syncDesktopName: true
   maintainer: CHAT SuperCar RACE
   synopsis: Interactive YouTube Live Chat 9:16 Supercar Racing Game for OBS & FFmpeg
   description: >

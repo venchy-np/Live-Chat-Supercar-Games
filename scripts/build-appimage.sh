@@ -38,7 +38,7 @@ echo "==> Bundling Node.js race server (esbuild)"
 npm run build:server
 
 echo "==> Packaging Linux .AppImage and .deb"
-npx electron-builder --linux AppImage deb --config electron-builder.yml
+npx electron-builder --linux AppImage deb --config electron-builder.yml --publish never
 
 echo ""
 echo "Done! Check the ./release/ folder for your .AppImage and .deb files."
